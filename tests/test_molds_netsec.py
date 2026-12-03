@@ -42,3 +42,7 @@ class TestSshMold:
     def test_host_keys_coerce_and_dedupe(self) -> None:
         mold = SshMold.model_validate({"host_keys": ["ed25519", "rsa", "ed25519"]})
         assert mold.host_keys == [SshHostKeyType.ED25519, SshHostKeyType.RSA]
+
+    def test_default_host_keys_pq_first_with_ed25519_fallback(self) -> None:
+        mold = SshMold()
+        assert mold.host_keys == [SshHostKeyType.MLDSA44_ED25519, SshHostKeyType.ED25519]

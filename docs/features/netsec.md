@@ -14,7 +14,7 @@ Directives edited in `/etc/ssh/sshd_config`:
 
 Key material and key exchange go into a drop-in at `/etc/ssh/sshd_config.d/40-nullforge.conf`, sorted before distro drop-ins so its directives win:
 
-- **Host keys** - when `ssh.host_keys` is set, only those `HostKey` directives are offered (missing key files are generated) along with matching `HostKeyAlgorithms`.
+- **Host keys** - when `ssh.host_keys` is set, only those `HostKey` directives are offered (missing key files are generated) along with matching `HostKeyAlgorithms`. Default is `mldsa44-ed25519` with `ed25519` fallback, filtered per host against `ssh -Q key`. `Include` placed at top of `sshd_config` so first-match-wins keeps `40-nullforge.conf` ahead of distro drop-ins.
 - **Post-quantum KEX** - with `pq_kex_priority`, hybrid PQ algorithms (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`) are preferred ahead of strong classical ones, filtered to what the target's OpenSSH supports.
 - **Weak-algorithm stripping** - with `strip_weak_algorithms`, weak KEX patterns, weak MACs, and `ssh-rsa` CA signatures are removed, and sub-3072-bit DH group-exchange moduli are dropped from `/etc/ssh/moduli`.
 
@@ -71,7 +71,7 @@ Set a group to `None` to skip it, or pass your own dict to replace it wholesale.
 | `install` | `true` | Apply the feature at all |
 | `firewall` | `true` | Manage UFW/firewalld |
 | `firewall_rules` | allow SSH/22 | Ordered rule list (see above) |
-| `ssh.host_keys` | `None` (distro set) | Offered host key types: `ed25519`, `ecdsa`, `rsa` |
+| `ssh.host_keys` | `mldsa44-ed25519`, `ed25519` | Offered host key types: `mldsa44-ed25519`, `ed25519`, `ecdsa`, `rsa` (filtered per host) |
 | `ssh.pq_kex_priority` | `true` | Prefer post-quantum hybrid KEX |
 | `ssh.strip_weak_algorithms` | `true` | Strip weak KEX/MACs/moduli |
 | `system_sysctl` / `conntrack_sysctl` / `ipv4_sysctl` / `ipv6_sysctl` | opinionated defaults | Per-group sysctl dicts, `None` to skip |

@@ -333,9 +333,13 @@ def _configure_firewalld_firewall(opts: NetSecMold, features: FeaturesMold) -> N
     )
 
 
-def _supported_kex_algorithms() -> frozenset[str]:
-    raw = host.get_fact(Command, "ssh -Q kex 2>/dev/null || true") or ""
+def _supported_algorithms(query: str) -> frozenset[str]:
+    raw = host.get_fact(Command, "ssh -Q " + query + " 2>/dev/null || true") or ""
     return frozenset(line.strip() for line in raw.splitlines() if line.strip())
+
+
+def _supported_kex_algorithms() -> frozenset[str]:
+    return _supported_algorithms("kex")
 
 
 def _kex_directive(ssh_opts: SshMold, supported_kex: frozenset[str]) -> str | None:
@@ -345,21 +349,21 @@ def _kex_directive(ssh_opts: SshMold, supported_kex: frozenset[str]) -> str | No
 
     if ssh_opts.strip_weak_algorithms:
         classical = [algo for algo in CLASSICAL_KEX_ALGORITHMS if algo in supported_kex]
-        if pq and classical:
-            return ",".join((*pq, *classical))
+        allowed = [*pq, *classical]
+        if allowed:
+            return ",".join(allowed)
         return f"-{WEAK_KEX_PATTERNS}"
-
     if pq:
         return "^" + ",".join(pq)
     return None
 
 
-def _build_sshd_dropin(ssh_opts: SshMold, supported_kex: frozenset[str]) -> str:
+def _build_sshd_dropin(ssh_opts: SshMold, supported_kex: frozenset[str], active_host_keys: list[str] | None) -> str:
     """Prepare sshd drop-in file content."""
 
-    lines = [f"HostKey /etc/ssh/ssh_host_{key_type}_key" for key_type in ssh_opts.host_keys or []]
-    if ssh_opts.host_keys:
-        offered = [algo for key_type in ssh_opts.host_keys for algo in HOST_KEY_ALGORITHMS[key_type]]
+    lines = [f"HostKey /etc/ssh/ssh_host_{key_type}_key" for key_type in active_host_keys or []]
+    if active_host_keys:
+        offered = [algo for key_type in active_host_keys for algo in HOST_KEY_ALGORITHMS[key_type]]
         lines.append("HostKeyAlgorithms " + ",".join(offered))
 
     kex = _kex_directive(ssh_opts, supported_kex)
@@ -380,46 +384,77 @@ def _build_sshd_dropin(ssh_opts: SshMold, supported_kex: frozenset[str]) -> str:
 def _configure_sshd_dropin(ssh_opts: SshMold) -> list[OperationMeta]:
     """Deploy sshd drop-in pinning offered host keys and key-exchange priority."""
 
+    supported_keys = _supported_algorithms("key")
+    if ssh_opts.host_keys is not None:
+        active: list[str] | None = [
+            kt.value for kt in ssh_opts.host_keys if any(a in supported_keys for a in HOST_KEY_ALGORITHMS[kt])
+        ]
+        if ssh_opts.host_keys and not active:
+            active = ["ed25519"]
+    else:
+        active = None
+
     content = _build_sshd_dropin(
         ssh_opts,
         _supported_kex_algorithms(),
+        active,
     )
 
+    config_ops: list[OperationMeta] = []
+
     if not content:
-        return [
+        config_ops.append(
             files.file(
                 name="Remove sshd drop-in",
                 path=SSHD_DROPIN_PATH,
                 present=False,
                 _sudo=True,
             )
-        ]
+        )
+        return config_ops
 
-    ops: list[OperationMeta] = []
-
-    for key_type in host.loop(ssh_opts.host_keys or []):
-        key_path = f"/etc/ssh/ssh_host_{key_type}_key"
-        if host.get_fact(File, path=key_path, _sudo=True):
+    for key_type in host.loop(active or []):
+        key_path = "/etc/ssh/ssh_host_" + key_type + "_key"
+        fact = host.get_fact(File, path=key_path, _sudo=True)
+        if fact and isinstance(fact, dict) and fact.get("size"):
             continue
-        ops.append(
+        config_ops.append(
             server.shell(
-                name=f"Generate {key_type} host key",
-                commands=[f"ssh-keygen -q -t {key_type} -f {key_path} -N ''"],
+                name="Generate " + key_type + " host key",
+                commands=["ssh-keygen -q -t " + key_type + " -f " + key_path + " -N ''"],
                 _sudo=True,
             )
         )
 
-    ops.append(
-        files.line(
-            name="Include drop-in directory",
-            path=SSHD_CONFIG_PATH,
-            line=r"^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf",
-            replace="Include /etc/ssh/sshd_config.d/*.conf",
-            extended_regex=True,
-            _sudo=True,
-        )
+    contents = host.get_fact(FileContents, path=SSHD_CONFIG_PATH, _sudo=True) or []
+    include_active = any(line.strip().startswith("Include") and "sshd_config.d" in line for line in contents)
+    include_commented = any(
+        line.strip().startswith("#") and "Include" in line and "sshd_config.d" in line for line in contents
     )
-    ops.append(
+
+    if include_active:
+        pass
+    elif include_commented:
+        config_ops.append(
+            files.line(
+                name="Uncomment sshd_config.d Include",
+                path=SSHD_CONFIG_PATH,
+                line=r"^[[:space:]]*#[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf",
+                replace="Include /etc/ssh/sshd_config.d/*.conf",
+                extended_regex=True,
+                _sudo=True,
+            )
+        )
+    else:
+        config_ops.append(
+            server.shell(
+                name="Prepend sshd_config.d Include at top",
+                commands=["sed -i '1i Include /etc/ssh/sshd_config.d/*.conf' /etc/ssh/sshd_config"],
+                _sudo=True,
+            )
+        )
+
+    config_ops.append(
         files.put(
             name="Configure sshd drop-in",
             src=io.StringIO(content),
@@ -429,7 +464,7 @@ def _configure_sshd_dropin(ssh_opts: SshMold) -> list[OperationMeta]:
             _sudo=True,
         )
     )
-    return ops
+    return config_ops
 
 
 def _filter_dh_moduli() -> OperationMeta | None:
@@ -498,7 +533,8 @@ def _enhance_ssh_daemon(users_opts: UsersMold, ssh_opts: SshMold) -> None:
             _if=any_changed(*config_ops),
         )
 
-        service_name = "ssh" if pm.is_debian_based else "sshd"
+    service_name = "ssh" if pm.is_debian_based else "sshd"
+    if config_ops:
         systemd.service(
             name="Restart SSH on change",
             service=service_name,
@@ -507,13 +543,13 @@ def _enhance_ssh_daemon(users_opts: UsersMold, ssh_opts: SshMold) -> None:
             _if=any_changed(*config_ops),
         )
 
-        systemd.service(
-            name="Ensure SSH is running and enabled",
-            service=service_name,
-            running=True,
-            enabled=True,
-            _sudo=True,
-        )
+    systemd.service(
+        name="Ensure SSH is running and enabled",
+        service=service_name,
+        running=True,
+        enabled=True,
+        _sudo=True,
+    )
 
 
 def _resolve_conntrack_sysctls(configured: dict[str, int] | None) -> dict[str, int] | None:

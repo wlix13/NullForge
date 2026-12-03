@@ -6,6 +6,7 @@ from enum import StrEnum
 class SshHostKeyType(StrEnum):
     """Host key type sshd offers."""
 
+    MLDSA44_ED25519 = "mldsa44-ed25519"
     ED25519 = "ed25519"
     ECDSA = "ecdsa"
     RSA = "rsa"
@@ -35,7 +36,9 @@ WEAK_MAC_PATTERNS = "hmac-sha1*,umac-64*,hmac-sha2-256,hmac-sha2-512,umac-128@op
 MIN_DH_MODULUS_SIZE = 3071
 """Minimum size kept in /etc/ssh/moduli; the file's size column is bits-1, so 3071 keeps >=3072-bit groups."""
 
-HOST_KEY_ALGORITHMS: dict[SshHostKeyType, tuple[str, ...]] = {
+# exact wire name skips OpenSSH 10.4-10.5 experimental @openssh.com variant; targets 10.6+
+HOST_KEY_ALGORITHMS: dict[str, tuple[str, ...]] = {
+    "mldsa44-ed25519": ("ssh-mldsa44-ed25519",),
     SshHostKeyType.ED25519: ("ssh-ed25519",),
     SshHostKeyType.ECDSA: ("ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521"),
     SshHostKeyType.RSA: ("rsa-sha2-512", "rsa-sha2-256"),

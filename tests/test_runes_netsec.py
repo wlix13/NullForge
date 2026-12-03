@@ -1,3 +1,4 @@
+import io
 from unittest.mock import patch
 
 import pytest
@@ -18,6 +19,7 @@ from nullforge.runes.netsec import (
     _ipv6_path,
     _resolve_conntrack_sysctls,
     _rules_checksum,
+    _supported_algorithms,
     _supported_kex_algorithms,
     _ufw_ipv6_rules,
 )
@@ -138,37 +140,39 @@ class TestBuildSshdDropin:
 
     def test_everything_off_renders_nothing(self) -> None:
         mold = SshMold(pq_kex_priority=False, strip_weak_algorithms=False)
-        assert _build_sshd_dropin(mold, self.ALL_SUPPORTED) == ""
+        assert _build_sshd_dropin(mold, self.ALL_SUPPORTED, None) == ""
 
     def test_pq_only_filters_unsupported_algorithms(self) -> None:
         supported = frozenset({"sntrup761x25519-sha512@openssh.com", "curve25519-sha256"})
-        content = _build_sshd_dropin(SshMold(strip_weak_algorithms=False), supported)
+        content = _build_sshd_dropin(SshMold(strip_weak_algorithms=False), supported, None)
         assert "KexAlgorithms ^sntrup761x25519-sha512@openssh.com" in content
         assert "mlkem768" not in content
 
     def test_pq_only_without_support_renders_nothing(self) -> None:
-        assert _build_sshd_dropin(SshMold(strip_weak_algorithms=False), frozenset()) == ""
+        assert _build_sshd_dropin(SshMold(strip_weak_algorithms=False), frozenset(), None) == ""
 
     def test_strip_allowlist_filters_unsupported(self) -> None:
         supported = frozenset({"mlkem768x25519-sha256", "curve25519-sha256"})
-        content = _build_sshd_dropin(SshMold(), supported)
+        content = _build_sshd_dropin(SshMold(), supported, None)
         assert "KexAlgorithms mlkem768x25519-sha256,curve25519-sha256\n" in content
 
     def test_strip_without_pq_support_falls_back_to_removal_patterns(self) -> None:
-        content = _build_sshd_dropin(SshMold(), frozenset())
+        content = _build_sshd_dropin(SshMold(), frozenset(), None)
         assert f"KexAlgorithms -{WEAK_KEX_PATTERNS}" in content
 
-    def test_strip_with_pq_disabled_uses_removal_patterns(self) -> None:
-        content = _build_sshd_dropin(SshMold(pq_kex_priority=False), self.ALL_SUPPORTED)
-        assert f"KexAlgorithms -{WEAK_KEX_PATTERNS}" in content
+    def test_strip_with_pq_disabled_uses_classical_allowlist(self) -> None:
+        content = _build_sshd_dropin(SshMold(pq_kex_priority=False), self.ALL_SUPPORTED, None)
+        assert "KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org" in content
+        assert "mlkem768" not in content
+        assert "sntrup761" not in content
 
     def test_strip_adds_mac_and_ca_directives(self) -> None:
-        content = _build_sshd_dropin(SshMold(), self.ALL_SUPPORTED)
+        content = _build_sshd_dropin(SshMold(), self.ALL_SUPPORTED, None)
         assert f"MACs -{WEAK_MAC_PATTERNS}" in content
         assert "CASignatureAlgorithms -ssh-rsa" in content
 
     def test_no_strip_omits_mac_and_ca_directives(self) -> None:
-        content = _build_sshd_dropin(SshMold(strip_weak_algorithms=False), self.ALL_SUPPORTED)
+        content = _build_sshd_dropin(SshMold(strip_weak_algorithms=False), self.ALL_SUPPORTED, None)
         assert "MACs" not in content
         assert "CASignatureAlgorithms" not in content
 
@@ -178,13 +182,25 @@ class TestBuildSshdDropin:
             pq_kex_priority=False,
             strip_weak_algorithms=False,
         )
-        content = _build_sshd_dropin(mold, frozenset())
+        content = _build_sshd_dropin(mold, frozenset(), ["ed25519", "rsa"])
         assert content.splitlines()[1:] == [
             "HostKey /etc/ssh/ssh_host_ed25519_key",
             "HostKey /etc/ssh/ssh_host_rsa_key",
             "HostKeyAlgorithms ssh-ed25519,rsa-sha2-512,rsa-sha2-256",
         ]
         assert "ecdsa" not in content
+
+    def test_host_keys_pq_first_with_ed25519_fallback_renders_algorithms(self) -> None:
+        mold = SshMold(
+            host_keys=[SshHostKeyType.MLDSA44_ED25519, SshHostKeyType.ED25519],
+            pq_kex_priority=False,
+            strip_weak_algorithms=False,
+        )
+        content = _build_sshd_dropin(mold, frozenset(), ["mldsa44-ed25519", "ed25519"])
+        lines = content.splitlines()
+        assert "HostKey /etc/ssh/ssh_host_mldsa44-ed25519_key" in lines
+        assert "HostKey /etc/ssh/ssh_host_ed25519_key" in lines
+        assert "HostKeyAlgorithms ssh-mldsa44-ed25519,ssh-ed25519" in lines
 
 
 class TestFilterDhModuli:
@@ -205,6 +221,222 @@ class TestSupportedKexAlgorithms:
     def test_empty_output_yields_empty_set(self) -> None:
         with patch.object(netsec_rune.host, "get_fact", return_value=""):
             assert _supported_kex_algorithms() == frozenset()
+
+
+class TestSupportedAlgorithms:
+    def test_parses_key_algorithms(self) -> None:
+        with patch.object(netsec_rune.host, "get_fact", return_value="ssh-ed25519\n ssh-mldsa44-ed25519 \n\n"):
+            assert _supported_algorithms("key") == frozenset({"ssh-ed25519", "ssh-mldsa44-ed25519"})
+
+    def test_empty_output_yields_empty_set(self) -> None:
+        with patch.object(netsec_rune.host, "get_fact", return_value=""):
+            assert _supported_algorithms("key") == frozenset()
+
+
+class TestConfigureSshdDropin:
+    def _mock_get_fact(
+        self,
+        supported_keys: frozenset[str],
+        supported_kex: frozenset[str],
+        file_fact,
+        file_contents: list[str],
+    ):
+        """Return side_effect that dispatches on fact class and command string."""
+
+        def _side_effect(*a, **kw):
+            if not a:
+                return ""
+            fact_cls = a[0]
+            if fact_cls is netsec_rune.Command:
+                cmd = a[1] if len(a) > 1 else ""
+                if "ssh -Q key" in cmd:
+                    return "\n".join(supported_keys) + "\n"
+                if "ssh -Q kex" in cmd:
+                    return "\n".join(supported_kex) + "\n"
+                return ""
+            if fact_cls is netsec_rune.File:
+                return file_fact
+            if fact_cls is netsec_rune.FileContents:
+                return file_contents
+            return ""
+
+        return _side_effect
+
+    def test_host_key_filtering_drops_unsupported_pq_keeps_ed25519(self) -> None:
+        """supported_keys has only ed25519; PQ key filtered out, ed25519 kept."""
+        side_effect = self._mock_get_fact(
+            supported_keys=frozenset({"ssh-ed25519"}),
+            supported_kex=frozenset({"curve25519-sha256"}),
+            file_fact={"size": 1234},
+            file_contents=["Include /etc/ssh/sshd_config.d/*.conf\n"],
+        )
+        with patch.object(netsec_rune.host, "get_fact", side_effect=side_effect):
+            with patch("nullforge.runes.netsec.server.shell"):
+                ssh_opts = SshMold(host_keys=[SshHostKeyType.MLDSA44_ED25519, SshHostKeyType.ED25519])
+                config_ops = netsec_rune._configure_sshd_dropin(ssh_opts)
+                for op in config_ops:
+                    if getattr(op, "name", "") == "Configure sshd drop-in":
+                        content = getattr(op, "src", io.StringIO()).getvalue()
+                        assert "ssh_host_mldsa44-ed25519_key" not in content
+                        assert "ssh_host_ed25519_key" in content
+                        assert "HostKeyAlgorithms ssh-ed25519" in content
+                        break
+
+    def test_empty_after_filter_falls_back_to_ed25519(self) -> None:
+        """supported_keys empty; PQ key filtered out, fallback to ed25519."""
+        side_effect = self._mock_get_fact(
+            supported_keys=frozenset(),
+            supported_kex=frozenset({"curve25519-sha256"}),
+            file_fact={"size": 1234},
+            file_contents=["Include /etc/ssh/sshd_config.d/*.conf\n"],
+        )
+        with patch.object(netsec_rune.host, "get_fact", side_effect=side_effect):
+            with patch("nullforge.runes.netsec.server.shell"):
+                ssh_opts = SshMold(host_keys=[SshHostKeyType.MLDSA44_ED25519])
+                config_ops = netsec_rune._configure_sshd_dropin(ssh_opts)
+                for op in config_ops:
+                    if getattr(op, "name", "") == "Configure sshd drop-in":
+                        content = getattr(op, "src", io.StringIO()).getvalue()
+                        assert "ssh_host_ed25519_key" in content
+                        assert "HostKeyAlgorithms ssh-ed25519" in content
+                        break
+
+    def test_host_key_both_pq_and_ed25519_supported_renders_both(self) -> None:
+        """supported_keys has both mldsa44-ed25519 and ed25519; both rendered in order."""
+        side_effect = self._mock_get_fact(
+            supported_keys=frozenset({"ssh-mldsa44-ed25519", "ssh-ed25519"}),
+            supported_kex=frozenset({"curve25519-sha256"}),
+            file_fact={"size": 1234},
+            file_contents=["Include /etc/ssh/sshd_config.d/*.conf\n"],
+        )
+        with patch.object(netsec_rune.host, "get_fact", side_effect=side_effect):
+            with patch("nullforge.runes.netsec.server.shell"):
+                ssh_opts = SshMold(host_keys=[SshHostKeyType.MLDSA44_ED25519, SshHostKeyType.ED25519])
+                config_ops = netsec_rune._configure_sshd_dropin(ssh_opts)
+                for op in config_ops:
+                    if getattr(op, "name", "") == "Configure sshd drop-in":
+                        content = getattr(op, "src", io.StringIO()).getvalue()
+                        lines = content.splitlines()
+                        assert "HostKey /etc/ssh/ssh_host_mldsa44-ed25519_key" in lines
+                        assert "HostKey /etc/ssh/ssh_host_ed25519_key" in lines
+                        assert "HostKeyAlgorithms ssh-mldsa44-ed25519,ssh-ed25519" in lines
+                        break
+
+    def test_key_generation_skipped_when_file_exists_with_size(self) -> None:
+        """File fact returns size dict; no generate shell call."""
+        side_effect = self._mock_get_fact(
+            supported_keys=frozenset({"ssh-ed25519"}),
+            supported_kex=frozenset({"curve25519-sha256"}),
+            file_fact={"size": 1234},
+            file_contents=["Include /etc/ssh/sshd_config.d/*.conf\n"],
+        )
+        with patch.object(netsec_rune.host, "get_fact", side_effect=side_effect):
+            with patch("nullforge.runes.netsec.server.shell") as mock_shell:
+                ssh_opts = SshMold(host_keys=[SshHostKeyType.ED25519])
+                netsec_rune._configure_sshd_dropin(ssh_opts)
+                generate_calls = [c for c in mock_shell.call_args_list if "Generate" in str(c)]
+                assert len(generate_calls) == 0
+
+    def test_key_generation_when_fact_is_none(self) -> None:
+        """File fact returns None; generate shell called once."""
+        side_effect = self._mock_get_fact(
+            supported_keys=frozenset({"ssh-ed25519"}),
+            supported_kex=frozenset({"curve25519-sha256"}),
+            file_fact=None,
+            file_contents=["Include /etc/ssh/sshd_config.d/*.conf\n"],
+        )
+        with patch.object(netsec_rune.host, "get_fact", side_effect=side_effect):
+            with patch("nullforge.runes.netsec.server.shell") as mock_shell:
+                ssh_opts = SshMold(host_keys=[SshHostKeyType.ED25519])
+                netsec_rune._configure_sshd_dropin(ssh_opts)
+                generate_calls = [c for c in mock_shell.call_args_list if "Generate ed25519 host key" in str(c)]
+                assert len(generate_calls) == 1
+
+    def test_include_detection_active_no_op(self) -> None:
+        """FileContents has active Include; no uncomment/prepend ops."""
+        side_effect = self._mock_get_fact(
+            supported_keys=frozenset({"ssh-ed25519"}),
+            supported_kex=frozenset({"curve25519-sha256"}),
+            file_fact={"size": 1234},
+            file_contents=["Include /etc/ssh/sshd_config.d/*.conf\n"],
+        )
+        with patch.object(netsec_rune.host, "get_fact", side_effect=side_effect):
+            with (
+                patch("nullforge.runes.netsec.server.shell") as mock_shell,
+                patch("nullforge.runes.netsec.files.line") as mock_line,
+                patch("nullforge.runes.netsec.files.put"),
+            ):
+                ssh_opts = SshMold(host_keys=[SshHostKeyType.ED25519])
+                netsec_rune._configure_sshd_dropin(ssh_opts)
+                uncomment_calls = [
+                    c for c in mock_line.call_args_list if c.kwargs.get("name", "").startswith("Uncomment")
+                ]
+                prepend_line_calls = [
+                    c for c in mock_line.call_args_list if c.kwargs.get("name", "").startswith("Prepend")
+                ]
+                prepend_shell_calls = [
+                    c for c in mock_shell.call_args_list if c.kwargs.get("name", "").startswith("Prepend")
+                ]
+                assert len(uncomment_calls) == 0
+                assert len(prepend_line_calls) == 0
+                assert len(prepend_shell_calls) == 0
+
+    def test_include_detection_commented_uncomments(self) -> None:
+        """FileContents has commented Include; uncomment op generated."""
+        side_effect = self._mock_get_fact(
+            supported_keys=frozenset({"ssh-ed25519"}),
+            supported_kex=frozenset({"curve25519-sha256"}),
+            file_fact={"size": 1234},
+            file_contents=["#Include /etc/ssh/sshd_config.d/*.conf\n"],
+        )
+        with patch.object(netsec_rune.host, "get_fact", side_effect=side_effect):
+            with (
+                patch("nullforge.runes.netsec.server.shell"),
+                patch("nullforge.runes.netsec.files.line") as mock_line,
+                patch("nullforge.runes.netsec.files.put"),
+            ):
+                ssh_opts = SshMold(host_keys=[SshHostKeyType.ED25519])
+                netsec_rune._configure_sshd_dropin(ssh_opts)
+                uncomment_calls = [
+                    c for c in mock_line.call_args_list if c.kwargs.get("name", "").startswith("Uncomment")
+                ]
+                assert len(uncomment_calls) == 1
+                assert uncomment_calls[0].kwargs.get("name") == "Uncomment sshd_config.d Include"
+
+    def test_include_detection_absent_prepends(self) -> None:
+        """FileContents has no Include; prepend shell op generated."""
+        side_effect = self._mock_get_fact(
+            supported_keys=frozenset({"ssh-ed25519"}),
+            supported_kex=frozenset({"curve25519-sha256"}),
+            file_fact={"size": 1234},
+            file_contents=["# some comment\n"],
+        )
+        with patch.object(netsec_rune.host, "get_fact", side_effect=side_effect):
+            with (
+                patch("nullforge.runes.netsec.server.shell") as mock_shell,
+                patch("nullforge.runes.netsec.files.line"),
+                patch("nullforge.runes.netsec.files.put"),
+            ):
+                ssh_opts = SshMold(host_keys=[SshHostKeyType.ED25519])
+                netsec_rune._configure_sshd_dropin(ssh_opts)
+                prepend_shell_calls = [
+                    c for c in mock_shell.call_args_list if c.kwargs.get("name", "").startswith("Prepend")
+                ]
+                assert len(prepend_shell_calls) == 1
+                assert prepend_shell_calls[0].kwargs.get("name") == "Prepend sshd_config.d Include at top"
+
+
+class TestKexDirective:
+    def test_strip_weak_with_pq_priority_false_yields_classical_allowlist(self) -> None:
+        supported = frozenset({"mlkem768x25519-sha256", "curve25519-sha256", "diffie-hellman-group16-sha512"})
+        mold = SshMold(pq_kex_priority=False, strip_weak_algorithms=True)
+        kex = netsec_rune._kex_directive(mold, supported)
+        assert kex == "curve25519-sha256,diffie-hellman-group16-sha512"
+
+    def test_strip_weak_no_supported_yields_removal_patterns(self) -> None:
+        mold = SshMold(pq_kex_priority=False, strip_weak_algorithms=True)
+        kex = netsec_rune._kex_directive(mold, frozenset())
+        assert kex == f"-{WEAK_KEX_PATTERNS}"
 
 
 class TestIpv6Path:

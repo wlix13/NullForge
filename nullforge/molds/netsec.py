@@ -18,8 +18,9 @@ class SshMold(BaseMold):
     """SSH daemon key material and key-exchange configuration."""
 
     host_keys: list[SshHostKeyType] | None = Field(
-        default=None,
+        default_factory=lambda: [SshHostKeyType.MLDSA44_ED25519, SshHostKeyType.ED25519],
         description="Host key types sshd offers, one HostKey directive per entry. "
+        "PQ-first default with Ed25519 fallback; custom order preserved on override. "
         "None keeps distro default set; missing key files are generated.",
     )
     pq_kex_priority: bool = Field(
