@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/wlix13/NullForge/compare/v0.4.0...v0.4.1) (2026-12-14)
+
+
+### Features
+
+* **netsec:** offer PQ host keys with Ed25519 fallback ([de86ec0](https://github.com/wlix13/NullForge/commit/de86ec0953083f971c8f1e5280d8690f288b2b6a))
+
 ## [0.4.0](https://github.com/wlix13/NullForge/compare/v0.3.4...v0.4.0) (2026-11-27)
 
 
