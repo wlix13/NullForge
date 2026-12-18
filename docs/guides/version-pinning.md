@@ -33,11 +33,11 @@ hosts = [
 ]
 ```
 
-Most tools also accept `"latest"`, which resolves GitHub's latest-release URL.
+Some tools also accept `"latest"`, which resolves GitHub's latest-release URL.
 
 !!! warning "`latest` weakens convergence"
 
-    With `latest`, the guard reduces to "binary exists" - the host stops converging to a known version, and tools whose asset names embed the version (blocky, wgcf, usque, doggo, tmux, curl) will 404 on `latest`.
+    With `latest`, the guard reduces to "binary exists" - the host stops converging to a known version, and tools whose asset names embed the version (blocky, wgcf, usque, tmux, curl, zapret2, caddy) will 404 on `latest`.
     Prefer explicit pins.
 
 ## How the guard works

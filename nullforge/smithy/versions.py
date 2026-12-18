@@ -12,20 +12,20 @@ from nullforge.smithy.http import curl_args
 
 
 DEFAULT_VERSIONS = {
-    "wgcf": "2.2.31",
-    "usque": "4.2.1",
-    "doggo": "1.1.7",
-    "nvim": "v0.12.4",
-    "tmux": "3.7b",
-    "curl": "8.21.0",
+    "wgcf": "2.3.1",
+    "usque": "5.0.0",
+    "doggo": "1.5.0",
+    "nvim": "v0.13.0",
+    "tmux": "3.8a",
+    "curl": "8.24.0",
     "eza": "v0.23.5",
-    "cloudflared": "2026.7.2",
-    "blocky": "v0.33.0",
-    "direnv": "v2.37.1",
-    "telemt": "3.4.23",
-    "zapret2": "v1.0.3",
-    "caddy": "v2.10.2",
-    "nerd_fonts": "v3.4.0",
+    "cloudflared": "2026.12.2",
+    "blocky": "v0.38.0",
+    "direnv": "v2.38.2",
+    "telemt": "3.5.17",
+    "zapret2": "v1.0.9",
+    "caddy": "v2.11.9",
+    "nerd_fonts": "v3.5.1",
 }
 """Version pins (override per-host via inventory if needed)."""
 
@@ -168,14 +168,24 @@ class Versions:
         )
 
     def doggo_tar(self) -> str:
-        # asset embeds version, so `latest` version will 404
+        # pre-v1.2.0 releases publish only versioned doggo_<ver>_Linux_<arch>.tar.gz assets
+        linux_assets_since: tuple[int, ...] = (1, 2, 0)
         version = self.versions["doggo"]
-        arch = self._arch_select("x86_64", "arm64")
         tag = "latest" if version == "latest" else f"v{version}"
+        use_linux_name = version == "latest"
+        if not use_linux_name:
+            parts = [int(part) for part in version.removeprefix("v").split(".")]
+            use_linux_name = tuple((parts + [0, 0, 0])[:3]) >= linux_assets_since
+        if use_linux_name:
+            arch = self._arch_select("x86_64", "aarch64")
+            asset = f"doggo-linux-{arch}.tar.gz"
+        else:
+            arch = self._arch_select("x86_64", "arm64")
+            asset = f"doggo_{version}_Linux_{arch}.tar.gz"
         return self._release_url(
             "mr-karan/doggo",
             tag,
-            f"doggo_{version}_Linux_{arch}.tar.gz",
+            asset,
         )
 
     def nvim_appimage(self) -> str:
