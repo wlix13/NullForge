@@ -39,6 +39,7 @@ _patchers = [
     patch("pyinfra.operations.dnf", _ops),
     patch("pyinfra.operations.python", _ops),
     patch.object(_pyinfra_local, "include", MagicMock()),
+    patch("nullforge.smithy.github.fetch_text", side_effect=OSError("network disabled in tests")),
 ]
 
 for _patcher in _patchers:
