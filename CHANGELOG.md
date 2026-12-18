@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.2](https://github.com/wlix13/NullForge/compare/v0.4.1...v0.4.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* **versions:** bump all tool pins to latest and support legacy doggo pins ([14cf8d8](https://github.com/wlix13/NullForge/commit/14cf8d8f335bd91be55f27343195705682273160))
+
 ## [0.4.1](https://github.com/wlix13/NullForge/compare/v0.4.0...v0.4.1) (2026-12-14)
 
 
