@@ -561,6 +561,12 @@ def _install_nvim(reinstall: bool = False) -> None:
         _sudo=True,
     )
 
+    server.shell(
+        name="Normalize nvim-source permissions",
+        commands=["chmod -R u+rwX,go+rX,go-w /usr/bin/nvim-source"],
+        _sudo=True,
+    )
+
     files.directory(
         name="Remove empty squashfs-root directory",
         path="/usr/bin/squashfs-root",
