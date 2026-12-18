@@ -6,12 +6,15 @@ from pyinfra.operations import files, server, systemd
 
 from nullforge.molds import FeaturesMold, XrayCoreMold
 from nullforge.smithy.admin import ensure_acl_access
+from nullforge.smithy.github import asset_sha256, fetch_release
 from nullforge.smithy.http import curl_args_str
 from nullforge.smithy.versions import STATIC_URLS, Versions
 
 
-GEOIP_DAT_URL = "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat"
-GEOSITE_DAT_URL = "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
+GEO_REPO = "Loyalsoldier/v2ray-rules-dat"
+
+GEOIP_DAT_URL = f"https://github.com/{GEO_REPO}/releases/latest/download/geoip.dat"
+GEOSITE_DAT_URL = f"https://github.com/{GEO_REPO}/releases/latest/download/geosite.dat"
 
 GEO_DATS = {
     "geoip.dat": GEOIP_DAT_URL,
@@ -63,18 +66,27 @@ def _download_geo_data() -> None:
     """Download GeoIP and GeoSite data files."""
 
     for file, url in host.loop(GEO_DATS.items()):
-        dest = f"{BASE_DIR}/{file}"
-        if host.get_fact(File, dest):
+        release = fetch_release(GEO_REPO, "latest")
+        if release is None:
+            host.noop(f"Skip {file}: no release metadata")
+            continue
+        asset = next((a for a in release.get("assets", []) if a.get("name") == file), {})
+        src = asset.get("browser_download_url", url)
+        checksum = asset_sha256(release, file)
+        if checksum is None:
+            host.noop(f"Skip {file}: no checksum")
             continue
 
         files.download(
             name=f"Download {file}",
-            src=url,
-            dest=dest,
-            extra_curl_args=Versions.release_curl_args(url),
+            src=src,
+            dest=f"{BASE_DIR}/{file}",
+            sha256sum=checksum,
+            extra_curl_args=Versions.release_curl_args(src),
             _sudo=True,
             _retries=3,
             _retry_delay=10,
+            _ignore_errors=True,
         )
 
 

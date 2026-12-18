@@ -146,7 +146,8 @@ class TestInspectGroup:
         report, sockets = _probe("bad.example", _alert(40), _server_hello(GROUP_SECP256R1))
 
         assert report.fallback == GROUP_SECP256R1
-        assert struct.pack(">H", GROUP_X25519MLKEM768) not in sockets[1].sent
+        offered = sni._extension(sni._EXT_SUPPORTED_GROUPS, sni._u16_vector(CLASSICAL_GROUPS))
+        assert offered in sockets[1].sent
 
     def test_full_server_hello_is_accepted(self) -> None:
         report, _ = _probe("good.example", _server_hello(GROUP_X25519MLKEM768, hrr=False))
