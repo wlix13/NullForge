@@ -32,9 +32,9 @@ def ensure_acl_access(username: str, directory: str, rw_files: list[str] | None 
         ]
 
     for f in rw_files or []:
-        entries = _acl_entries(f)
-        if entries and f"user:{username}:rw" not in entries:
-            cmds.append(f"setfacl -m u:{username}:rw {f}")
+        if f"user:{username}:rw" in _acl_entries(f):
+            continue
+        cmds.append(f"[ ! -f {f} ] || setfacl -m u:{username}:rw {f}")
 
     if cmds:
         server.shell(name=f"Set ACLs on {directory}", commands=cmds, _sudo=True)
