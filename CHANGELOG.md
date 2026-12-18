@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.3](https://github.com/wlix13/NullForge/compare/v0.4.2...v0.4.3) (2026-12-18)
+
+
+### Bug Fixes
+
+* **profiles:** normalize nvim-source perms after appimage extract ([b9fa07e](https://github.com/wlix13/NullForge/commit/b9fa07e0ce44a56c52f5e76bb84cc610c952025e))
+* **smithy:** fix ACLs for files created by earlier ops in same cast ([04a5c17](https://github.com/wlix13/NullForge/commit/04a5c1757814680ff36697a895d67d2ce49b66ba))
+* **xray:** verify geodata files with sha ([217dbe2](https://github.com/wlix13/NullForge/commit/217dbe2ee847413f1b0ee53739d1806aef4614b3))
+
 ## [0.4.2](https://github.com/wlix13/NullForge/compare/v0.4.1...v0.4.2) (2026-12-18)
 
 
