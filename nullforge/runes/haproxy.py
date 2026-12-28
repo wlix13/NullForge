@@ -6,7 +6,7 @@ from pyinfra.facts.files import Directory
 from pyinfra.operations import apt, files
 
 from nullforge.molds import FeaturesMold, HaproxyMold
-from nullforge.smithy.admin import sync_acl_access
+from nullforge.smithy import acl
 from nullforge.smithy.packages import get_pm
 from nullforge.smithy.versions import GPG_KEYS, KEYRING_DIR
 
@@ -23,8 +23,8 @@ def deploy_haproxy() -> None:
 
     _install_haproxy(haproxy_opts)
     _ensure_pki_dir()
-    sync_acl_access(features.users, HAPROXY_DIR, [f"{HAPROXY_DIR}/haproxy.cfg"], extra_users=haproxy_opts.acl_users)
-    sync_acl_access(features.users, PKI_DIR, extra_users=haproxy_opts.acl_users)
+    acl.sync(features.users, HAPROXY_DIR, [f"{HAPROXY_DIR}/haproxy.cfg"], extra_users=haproxy_opts.acl_users)
+    acl.sync(features.users, PKI_DIR, extra_users=haproxy_opts.acl_users)
 
 
 def _install_haproxy(opts: HaproxyMold) -> None:

@@ -28,7 +28,7 @@ class TestDeployHaproxyAclGating:
             patch.object(haproxy, "host", ns.host),
             patch.object(haproxy, "_install_haproxy"),
             patch.object(haproxy, "_ensure_pki_dir"),
-            patch.object(haproxy, "sync_acl_access", ns.sync),
+            patch.object(haproxy.acl, "sync", ns.sync),
         ):
             haproxy.deploy_haproxy()
 

@@ -2,8 +2,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from nullforge.smithy.admin import is_root
 from nullforge.smithy.service import ensure_service_user
+from nullforge.smithy.system import is_root
 
 
 class _FakeData:
@@ -24,7 +24,7 @@ class TestIsRoot:
         host = MagicMock()
         host.data = _FakeData()
         host.get_fact.return_value = "root"
-        with patch("nullforge.smithy.admin.host", host):
+        with patch("nullforge.smithy.system.host", host):
             is_root()
             is_root()
         assert host.get_fact.call_count == 1

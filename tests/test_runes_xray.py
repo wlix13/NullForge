@@ -111,7 +111,7 @@ class TestDeployXrayAclGating:
             patch.object(xray, "systemd", ns.systemd),
             patch.object(xray, "_install_xray"),
             patch.object(xray, "_download_geo_data"),
-            patch.object(xray, "sync_acl_access", ns.sync),
+            patch.object(xray.acl, "sync", ns.sync),
         ):
             xray.deploy_xray()
 

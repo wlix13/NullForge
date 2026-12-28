@@ -1,4 +1,4 @@
-"""Admin utilities for NullForge."""
+"""POSIX ACL utilities for NullForge."""
 
 import shlex
 from collections.abc import Collection, Iterable, Sequence
@@ -7,7 +7,6 @@ from typing import TypedDict, override
 from pyinfra.api.command import QuoteString, StringCommand, make_formatted_string_command
 from pyinfra.api.facts import FactBase
 from pyinfra.context import host
-from pyinfra.facts.server import User
 from pyinfra.operations import server
 
 from nullforge.models.users import UserRole
@@ -67,23 +66,12 @@ class FileAcl(FactBase[AclTree | None]):
         return acl
 
 
-def is_root() -> bool:
-    cache_key = "_nullforge_is_root"
-    if hasattr(host.data, cache_key):
-        return getattr(host.data, cache_key)
-
-    result = host.get_fact(User) == "root"
-
-    setattr(host.data, cache_key, result)
-    return result
-
-
 def _get_acl(path: str) -> AclTree | None:
     acl = host.get_fact(FileAcl, path=path, _sudo=True)
     return acl if isinstance(acl, dict) else None
 
 
-def _grant_acl_cmds(
+def _grant_cmds(
     username: str,
     directory: str,
     dir_acl: AclTree | None,
@@ -110,7 +98,7 @@ def _grant_acl_cmds(
     return cmds
 
 
-def _revoke_acl_cmds(
+def _revoke_cmds(
     username: str,
     directory: str,
     dir_acl: AclTree | None,
@@ -135,36 +123,36 @@ def _revoke_acl_cmds(
     return cmds
 
 
-def _apply_acls(
+def _apply(
     name: str,
     directory: str,
     rw_files: Sequence[str],
-    grant: Iterable[str],
-    revoke: Iterable[str],
+    to_grant: Iterable[str],
+    to_revoke: Iterable[str],
 ) -> None:
     dir_acl = _get_acl(directory)
     file_acls = {f: _get_acl(f) for f in rw_files}
     cmds = [
-        *(cmd for user in grant for cmd in _grant_acl_cmds(user, directory, dir_acl, file_acls)),
-        *(cmd for user in revoke for cmd in _revoke_acl_cmds(user, directory, dir_acl, file_acls)),
+        *(cmd for user in to_grant for cmd in _grant_cmds(user, directory, dir_acl, file_acls)),
+        *(cmd for user in to_revoke for cmd in _revoke_cmds(user, directory, dir_acl, file_acls)),
     ]
     if cmds:
         server.shell(name=name, commands=cmds, _sudo=True)
 
 
-def ensure_acl_access(username: str, directory: str, rw_files: Sequence[str] = ()) -> None:
+def grant(username: str, directory: str, rw_files: Sequence[str] = ()) -> None:
     """Grant user rwx ACL access on directory and optional rw on specific files."""
 
-    _apply_acls(f"Set ACLs on {directory}", directory, rw_files, [username], ())
+    _apply(f"Set ACLs on {directory}", directory, rw_files, [username], ())
 
 
-def revoke_acl_access(username: str, directory: str, rw_files: Sequence[str] = ()) -> None:
+def revoke(username: str, directory: str, rw_files: Sequence[str] = ()) -> None:
     """Remove user ACL entries from directory and specific files when present."""
 
-    _apply_acls(f"Revoke ACLs on {directory}", directory, rw_files, (), [username])
+    _apply(f"Revoke ACLs on {directory}", directory, rw_files, (), [username])
 
 
-def sync_acl_access(
+def sync(
     users: UsersMold,
     directory: str,
     rw_files: Sequence[str] = (),
@@ -177,6 +165,6 @@ def sync_acl_access(
         return
 
     allowed = {u.name for u in users if u.role is UserRole.ADMIN} | set(extra_users)
-    grant = [u.name for u in users if u.name in allowed]
-    revoke = [u.name for u in users if u.name not in allowed]
-    _apply_acls(f"Sync ACLs on {directory}", directory, rw_files, grant, revoke)
+    to_grant = [u.name for u in users if u.name in allowed]
+    to_revoke = [u.name for u in users if u.name not in allowed]
+    _apply(f"Sync ACLs on {directory}", directory, rw_files, to_grant, to_revoke)

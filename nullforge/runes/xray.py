@@ -5,7 +5,7 @@ from pyinfra.facts.files import File
 from pyinfra.operations import files, server, systemd
 
 from nullforge.molds import FeaturesMold, XrayCoreMold
-from nullforge.smithy.admin import sync_acl_access
+from nullforge.smithy import acl
 from nullforge.smithy.github import asset_sha256, fetch_release
 from nullforge.smithy.http import curl_args_str
 from nullforge.smithy.versions import STATIC_URLS, Versions
@@ -42,8 +42,8 @@ def deploy_xray() -> None:
         _sudo=True,
     )
 
-    sync_acl_access(features.users, BASE_DIR, extra_users=xray_opts.acl_users)
-    sync_acl_access(features.users, CONFIG_DIR, [f"{CONFIG_DIR}/config.json"], extra_users=xray_opts.acl_users)
+    acl.sync(features.users, BASE_DIR, extra_users=xray_opts.acl_users)
+    acl.sync(features.users, CONFIG_DIR, [f"{CONFIG_DIR}/config.json"], extra_users=xray_opts.acl_users)
 
 
 def _install_xray(opts: XrayCoreMold) -> None:

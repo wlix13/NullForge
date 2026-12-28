@@ -2,7 +2,7 @@ from unittest.mock import MagicMock, patch
 
 from nullforge.models.users import UserRole
 from nullforge.molds import UserMold, UsersMold
-from nullforge.smithy import admin
+from nullforge.smithy import acl
 
 
 def _acl(
@@ -10,7 +10,7 @@ def _acl(
     default: dict[str, str] | None = None,
     tree_access: set[str] | None = None,
     tree_default: set[str] | None = None,
-) -> admin.AclTree:
+) -> acl.AclTree:
     a = dict(access or {})
     d = dict(default or {})
     return {
@@ -21,7 +21,7 @@ def _acl(
     }
 
 
-def _wire_admin(acl_by_path: dict[str, admin.AclTree | None]) -> MagicMock:
+def _wire_acl(acl_by_path: dict[str, acl.AclTree | None]) -> MagicMock:
     ns = MagicMock()
     ns.host.get_fact.side_effect = lambda fact, path="", _sudo=False: acl_by_path.get(path)
     return ns
@@ -29,7 +29,7 @@ def _wire_admin(acl_by_path: dict[str, admin.AclTree | None]) -> MagicMock:
 
 class TestFileAcl:
     def test_metadata_and_command(self) -> None:
-        fact = admin.FileAcl()
+        fact = acl.FileAcl()
         assert fact.default() is None
         assert fact.requires_command("/etc/xray") == "getfacl"
         assert fact.command("/etc/xray").get_raw_value() == "getfacl -pPR /etc/xray 2>/dev/null || true"
@@ -58,7 +58,7 @@ class TestFileAcl:
             "default:user:stale_d:rwx",
             "",
         ]
-        assert admin.FileAcl().process(output) == {
+        assert acl.FileAcl().process(output) == {
             "access": {"ops": "rwx", "ro": "r--"},
             "default": {"ops": "rwx", "ci": "r--"},
             "tree_access": {"ops", "ro", "stale"},
@@ -66,7 +66,7 @@ class TestFileAcl:
         }
 
     def test_process_empty_output_returns_none(self) -> None:
-        assert admin.FileAcl().process([]) is None
+        assert acl.FileAcl().process([]) is None
 
     def test_process_existing_dir_without_user_acls_returns_empty_tree(self) -> None:
         output = [
@@ -77,14 +77,14 @@ class TestFileAcl:
             "group::r-x",
             "other::r-x",
         ]
-        assert admin.FileAcl().process(output) == _acl()
+        assert acl.FileAcl().process(output) == _acl()
 
 
-class TestEnsureAclAccess:
+class TestGrant:
     def test_grants_dir_default_and_file_acls_when_absent(self) -> None:
-        ns = _wire_admin({})
-        with patch.object(admin, "host", ns.host), patch.object(admin, "server", ns.server):
-            admin.ensure_acl_access("ops", "/etc/xray", ["/etc/xray/config.json"])
+        ns = _wire_acl({})
+        with patch.object(acl, "host", ns.host), patch.object(acl, "server", ns.server):
+            acl.grant("ops", "/etc/xray", ["/etc/xray/config.json"])
 
         ns.server.shell.assert_called_once()
         assert ns.server.shell.call_args.kwargs == {
@@ -99,14 +99,14 @@ class TestEnsureAclAccess:
         }
 
     def test_reapplies_when_effective_perms_masked_down(self) -> None:
-        ns = _wire_admin(
+        ns = _wire_acl(
             {
                 "/etc/xray": _acl(access={"ops": "r--"}, default={"ops": "rwx"}),
                 "/etc/xray/config.json": _acl(access={"ops": "r--"}),
             }
         )
-        with patch.object(admin, "host", ns.host), patch.object(admin, "server", ns.server):
-            admin.ensure_acl_access("ops", "/etc/xray", ["/etc/xray/config.json"])
+        with patch.object(acl, "host", ns.host), patch.object(acl, "server", ns.server):
+            acl.grant("ops", "/etc/xray", ["/etc/xray/config.json"])
 
         assert ns.server.shell.call_args.kwargs["commands"] == [
             "[ -L /etc/xray ] || setfacl -PR -m u:ops:rwX /etc/xray",
@@ -115,28 +115,28 @@ class TestEnsureAclAccess:
         ]
 
     def test_skips_when_all_entries_present(self) -> None:
-        ns = _wire_admin(
+        ns = _wire_acl(
             {
                 "/etc/xray/config.json": _acl(access={"ops": "rw-"}),
                 "/etc/xray": _acl(access={"ops": "rwx"}, default={"ops": "rwx"}),
             }
         )
-        with patch.object(admin, "host", ns.host), patch.object(admin, "server", ns.server):
-            admin.ensure_acl_access("ops", "/etc/xray", ["/etc/xray/config.json"])
+        with patch.object(acl, "host", ns.host), patch.object(acl, "server", ns.server):
+            acl.grant("ops", "/etc/xray", ["/etc/xray/config.json"])
 
         ns.server.shell.assert_not_called()
 
 
-class TestRevokeAclAccess:
+class TestRevoke:
     def test_revokes_dir_default_and_file_acls(self) -> None:
-        ns = _wire_admin(
+        ns = _wire_acl(
             {
                 "/etc/xray": _acl(access={"ci": "rwx"}, default={"ci": "rwx"}),
                 "/etc/xray/config.json": _acl(access={"ci": "rw-"}),
             }
         )
-        with patch.object(admin, "host", ns.host), patch.object(admin, "server", ns.server):
-            admin.revoke_acl_access("ci", "/etc/xray", ["/etc/xray/config.json"])
+        with patch.object(acl, "host", ns.host), patch.object(acl, "server", ns.server):
+            acl.revoke("ci", "/etc/xray", ["/etc/xray/config.json"])
 
         ns.server.shell.assert_called_once()
         assert ns.server.shell.call_args.kwargs == {
@@ -151,14 +151,14 @@ class TestRevokeAclAccess:
         }
 
     def test_revokes_descendant_only_acls_when_root_has_none(self) -> None:
-        ns = _wire_admin(
+        ns = _wire_acl(
             {
                 "/etc/xray": _acl(tree_access={"ci"}, tree_default={"ci"}),
                 "/etc/xray/config.json": _acl(),
             }
         )
-        with patch.object(admin, "host", ns.host), patch.object(admin, "server", ns.server):
-            admin.revoke_acl_access("ci", "/etc/xray", ["/etc/xray/config.json"])
+        with patch.object(acl, "host", ns.host), patch.object(acl, "server", ns.server):
+            acl.revoke("ci", "/etc/xray", ["/etc/xray/config.json"])
 
         assert ns.server.shell.call_args.kwargs["commands"] == [
             "[ -L /etc/xray ] || [ ! -d /etc/xray ] || setfacl -PRn -x u:ci /etc/xray",
@@ -166,9 +166,9 @@ class TestRevokeAclAccess:
         ]
 
     def test_queues_guarded_revocation_when_paths_absent_at_prepare_time(self) -> None:
-        ns = _wire_admin({})
-        with patch.object(admin, "host", ns.host), patch.object(admin, "server", ns.server):
-            admin.revoke_acl_access("ci", "/etc/haproxy", ["/etc/haproxy/haproxy.cfg"])
+        ns = _wire_acl({})
+        with patch.object(acl, "host", ns.host), patch.object(acl, "server", ns.server):
+            acl.revoke("ci", "/etc/haproxy", ["/etc/haproxy/haproxy.cfg"])
 
         assert ns.server.shell.call_args.kwargs["commands"] == [
             "[ -L /etc/haproxy ] || [ ! -d /etc/haproxy ] || setfacl -PRn -x u:ci /etc/haproxy",
@@ -179,19 +179,19 @@ class TestRevokeAclAccess:
         ]
 
     def test_skips_when_user_has_no_acl_entries(self) -> None:
-        ns = _wire_admin(
+        ns = _wire_acl(
             {
                 "/etc/xray/config.json": _acl(access={"ops": "rw-"}),
                 "/etc/xray": _acl(access={"ops": "rwx"}, default={"ops": "rwx"}),
             }
         )
-        with patch.object(admin, "host", ns.host), patch.object(admin, "server", ns.server):
-            admin.revoke_acl_access("ci", "/etc/xray", ["/etc/xray/config.json"])
+        with patch.object(acl, "host", ns.host), patch.object(acl, "server", ns.server):
+            acl.revoke("ci", "/etc/xray", ["/etc/xray/config.json"])
 
         ns.server.shell.assert_not_called()
 
 
-class TestSyncAclAccess:
+class TestSync:
     def test_queries_facts_once_and_batches_grants_and_revokes(self) -> None:
         users = UsersMold(
             users=[
@@ -201,14 +201,14 @@ class TestSyncAclAccess:
                 UserMold(name="viewer", role=UserRole.NONE),
             ]
         )
-        ns = _wire_admin(
+        ns = _wire_acl(
             {
                 "/etc/xray": _acl(access={"ci-no": "rwx"}, default={"ci-no": "rwx"}),
                 "/etc/xray/config.json": _acl(access={"ci-no": "rw-"}),
             }
         )
-        with patch.object(admin, "host", ns.host), patch.object(admin, "server", ns.server):
-            admin.sync_acl_access(users, "/etc/xray", ["/etc/xray/config.json"], extra_users=["ci-opt"])
+        with patch.object(acl, "host", ns.host), patch.object(acl, "server", ns.server):
+            acl.sync(users, "/etc/xray", ["/etc/xray/config.json"], extra_users=["ci-opt"])
 
         assert ns.host.get_fact.call_count == 2
         ns.server.shell.assert_called_once()
@@ -223,9 +223,9 @@ class TestSyncAclAccess:
         assert not any("u:viewer" in cmd for cmd in cmds)
 
     def test_noop_for_empty_users(self) -> None:
-        ns = _wire_admin({})
-        with patch.object(admin, "host", ns.host), patch.object(admin, "server", ns.server):
-            admin.sync_acl_access(UsersMold(), "/etc/xray")
+        ns = _wire_acl({})
+        with patch.object(acl, "host", ns.host), patch.object(acl, "server", ns.server):
+            acl.sync(UsersMold(), "/etc/xray")
 
         ns.host.get_fact.assert_not_called()
         ns.server.shell.assert_not_called()
