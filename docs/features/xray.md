@@ -9,7 +9,7 @@ Installs [Xray-core](https://github.com/XTLS/Xray-core) with fresh geo data, rea
 - Xray-core via the official [Xray-install](https://github.com/XTLS/Xray-install) script (`--beta` channel), skipped when `/usr/local/bin/xray` exists.
 - `geoip.dat` / `geosite.dat` from [Loyalsoldier/v2ray-rules-dat](https://github.com/Loyalsoldier/v2ray-rules-dat) into `/usr/local/share/xray`.
 - Ensures the `xray` service is running and enabled.
-- When [`users` rune](users.md) is active, grants all users from `features.users` ACL access to `/usr/local/share/xray` and `/usr/local/etc/xray` (including `config.json`), so proxy config can be managed without root.
+- When [`users` rune](users.md) is active, grants `admin` users and users listed in `acl_users` ACL access to `/usr/local/share/xray` and `/usr/local/etc/xray` (including `config.json`), and revokes ACLs from other managed users.
 
 !!! note "Bring your own config"
 
@@ -20,6 +20,7 @@ Installs [Xray-core](https://github.com/XTLS/Xray-core) with fresh geo data, rea
 | Field | Default | Description |
 | --- | --- | --- |
 | `install` | `false` | Install Xray-core |
+| `acl_users` | `[]` | Non-admin users granted ACL access to Xray directories |
 
 ## Example
 

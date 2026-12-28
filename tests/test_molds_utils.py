@@ -94,6 +94,19 @@ class TestMergeFeatures:
         assert result.users[0].name == "second"
         assert result.users[0].role is UserRole.NONE
 
+    def test_partial_mapping_validates_user_refs_after_merge(self) -> None:
+        base = FeaturesMold(
+            users=UsersMold(
+                users=[
+                    UserMold(name="ops", role=UserRole.ADMIN),
+                    UserMold(name="ci", role=UserRole.DEPLOY, sudo_commands=["/bin/true"]),
+                ]
+            )
+        )
+        result = merge_features(base, {"xray": {"install": True, "acl_users": ["ci"]}})
+        assert result.xray.install is True
+        assert result.xray.acl_users == ["ci"]
+
     def test_unsupported_type_raises(self) -> None:
         base = FeaturesMold()
         with pytest.raises(TypeError):

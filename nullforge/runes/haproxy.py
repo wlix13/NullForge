@@ -6,9 +6,13 @@ from pyinfra.facts.files import Directory
 from pyinfra.operations import apt, files
 
 from nullforge.molds import FeaturesMold, HaproxyMold
-from nullforge.smithy.admin import ensure_acl_access
+from nullforge.smithy import acl
 from nullforge.smithy.packages import get_pm
 from nullforge.smithy.versions import GPG_KEYS, KEYRING_DIR
+
+
+HAPROXY_DIR = "/etc/haproxy"
+PKI_DIR = "/usr/local/etc/haproxy/pki"
 
 
 def deploy_haproxy() -> None:
@@ -19,8 +23,8 @@ def deploy_haproxy() -> None:
 
     _install_haproxy(haproxy_opts)
     _ensure_pki_dir()
-    for user in host.loop(features.users):
-        _setup_acls(user.name)
+    acl.sync(features.users, HAPROXY_DIR, [f"{HAPROXY_DIR}/haproxy.cfg"], extra_users=haproxy_opts.acl_users)
+    acl.sync(features.users, PKI_DIR, extra_users=haproxy_opts.acl_users)
 
 
 def _install_haproxy(opts: HaproxyMold) -> None:
@@ -111,25 +115,15 @@ def _install_haproxy(opts: HaproxyMold) -> None:
 def _ensure_pki_dir() -> None:
     """Ensure the HAProxy PKI directory exists for ACME certificate management."""
 
-    pki_dir = "/usr/local/etc/haproxy/pki"
-    if not host.get_fact(Directory, pki_dir):
+    if not host.get_fact(Directory, PKI_DIR):
         files.directory(
             name="Create HAProxy PKI directory",
-            path=pki_dir,
+            path=PKI_DIR,
             user="root",
             group="root",
             mode="0755",
             _sudo=True,
         )
-
-
-def _setup_acls(username: str) -> None:
-    """Set up ACLs on HAProxy directories for ACME certificate management."""
-
-    haproxy_dir = "/etc/haproxy"
-    pki_dir = "/usr/local/etc/haproxy/pki"
-    ensure_acl_access(username, haproxy_dir, [f"{haproxy_dir}/haproxy.cfg"])
-    ensure_acl_access(username, pki_dir)
 
 
 deploy_haproxy()

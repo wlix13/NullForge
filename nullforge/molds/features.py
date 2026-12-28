@@ -1,6 +1,7 @@
 """Features controller model."""
 
 from collections.abc import Iterator
+from typing import Self
 
 from pydantic import Field, model_validator
 
@@ -36,11 +37,11 @@ class FeaturesMold(BaseMold):
     telemt: TelemtMold = Field(default_factory=TelemtMold)
 
     @model_validator(mode="after")
-    def _validate_profiles_users_subset(self):
+    def _validate_user_refs(self) -> Self:
         user_names = {u.name for u in self.users.users}
-        for name in self.profiles.users:
+        for field_path, name in self.iter_user_refs():
             if name not in user_names:
-                raise ValueError(f"profiles.users contains unknown user: {name!r}")
+                raise ValueError(f"{field_path} contains unknown user: {name!r}")
         return self
 
 

@@ -1,0 +1,10 @@
+{% if user.sudo_commands is none %}
+{{ user.name }} ALL=(ALL) NOPASSWD:ALL
+{% else %}
+{% set d = user.sudo_defaults %}
+{% set opts = ["env_reset" if d.env_reset else "!env_reset", "setenv" if d.setenv else "!setenv"] %}
+{% if d.noexec %}{% set opts = opts + ["noexec"] %}{% endif %}
+{% if d.secure_path is not none %}{% set opts = opts + ['secure_path="' ~ d.secure_path ~ '"'] %}{% endif %}
+Defaults:{{ user.name }} {{ opts | join(", ") }}
+{{ user.name }} ALL=(root) NOPASSWD: {{ user.sudo_commands | join(", ") }}
+{% endif %}

@@ -1,9 +1,16 @@
-from typing import Any, ClassVar
+from collections.abc import Iterator
+from typing import Annotated, Any, ClassVar
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import AfterValidator, BaseModel, ConfigDict
+
+
+class _UserRefMarker:
+    pass
 
 
 REDACTED_VALUE = "***"
+USER_REF = _UserRefMarker()
+UserRefs = Annotated[list[str], AfterValidator(lambda v: list(dict.fromkeys(v))), USER_REF]
 
 
 class BaseMold(BaseModel):
@@ -30,6 +37,26 @@ class BaseMold(BaseModel):
 
         data = self.model_dump(mode="json")
         return self._redact(self, data)
+
+    def iter_user_refs(self, prefix: str = "") -> Iterator[tuple[str, str]]:
+        """Yield (field_path, username) for fields annotated with USER_REF."""
+
+        for name, finfo in type(self).model_fields.items():
+            path = f"{prefix}.{name}" if prefix else name
+            value = getattr(self, name)
+            if USER_REF in finfo.metadata:
+                for item in value:
+                    yield path, item
+            elif isinstance(value, BaseMold):
+                yield from value.iter_user_refs(path)
+            elif isinstance(value, list | tuple):
+                for item in value:
+                    if isinstance(item, BaseMold):
+                        yield from item.iter_user_refs(path)
+            elif isinstance(value, dict):
+                for key, item in value.items():
+                    if isinstance(item, BaseMold):
+                        yield from item.iter_user_refs(f"{path}.{key}")
 
     @classmethod
     def _redact(cls, model: BaseModel, data: dict[str, Any]) -> dict[str, Any]:

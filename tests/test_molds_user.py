@@ -2,9 +2,11 @@ import pytest
 from pydantic import ValidationError
 
 from nullforge.models.users import UserRole
-from nullforge.molds.base_mold import REDACTED_VALUE
+from nullforge.molds.base_mold import REDACTED_VALUE, BaseMold, UserRefs
 from nullforge.molds.features import FeaturesMold
-from nullforge.molds.user import UserMold, UsersMold
+from nullforge.molds.haproxy import HaproxyMold
+from nullforge.molds.user import DEFAULT_SECURE_PATH, SudoDefaultsMold, UserMold, UsersMold
+from nullforge.molds.xray import XrayCoreMold
 
 
 class TestFetchKeyFromGithub:
@@ -36,6 +38,7 @@ class TestUserMold:
         user = UserMold(name="viewer")
         assert user.role is UserRole.NONE
         assert user.sudo_commands is None
+        assert user.sudo_defaults is None
         assert user.ssh_keys == []
         assert user.copy_root_keys is False
         assert user.set_root_shell_like_user is False
@@ -122,11 +125,81 @@ class TestUserMold:
             "/usr/bin/systemctl restart app.service",
             "/usr/bin/podman ps",
         ]
+        assert user.sudo_defaults == SudoDefaultsMold()
+        assert "sudo_defaults" not in user.model_fields_set
+
+    def test_sudoers_filename_property(self) -> None:
+        assert UserMold(name="alice.ops").sudoers_filename == "alice_ops"
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "/usr/bin/../../bin/sh",
+            "/usr/bin/./true",
+        ],
+    )
+    def test_rejects_dot_segments_in_sudo_command_binary(self, command: str) -> None:
+        with pytest.raises(ValidationError, match="Invalid sudoers command"):
+            UserMold(name="ci", role=UserRole.DEPLOY, sudo_commands=[command])
+
+    @pytest.mark.parametrize("role", [UserRole.ADMIN, UserRole.NONE])
+    def test_sudo_defaults_rejected_for_non_deploy_roles(self, role: UserRole) -> None:
+        with pytest.raises(ValidationError, match="sudo_defaults is only allowed when role is 'deploy'"):
+            UserMold(
+                name="ops",
+                role=role,
+                sudo_defaults=SudoDefaultsMold(noexec=True),
+            )
+
+    def test_sudo_defaults_explicit_none_rejected_for_deploy_only(self) -> None:
+        with pytest.raises(ValidationError, match="sudo_defaults cannot be None when role is 'deploy'"):
+            UserMold(
+                name="ci",
+                role=UserRole.DEPLOY,
+                sudo_commands=["/usr/bin/true"],
+                sudo_defaults=None,
+            )
+        assert UserMold(name="ops", role=UserRole.ADMIN, sudo_defaults=None).sudo_defaults is None
+        assert UserMold(name="viewer", role=UserRole.NONE, sudo_defaults=None).sudo_defaults is None
 
     def test_password_redacted_in_to_json(self) -> None:
         opts = UserMold(name="test", password="secret")
         dumped = opts.to_json()
         assert dumped["password"] == REDACTED_VALUE
+
+
+class TestSudoDefaultsMold:
+    def test_defaults(self) -> None:
+        defaults = SudoDefaultsMold()
+        assert defaults.env_reset is True
+        assert defaults.setenv is False
+        assert defaults.noexec is False
+        assert defaults.secure_path == DEFAULT_SECURE_PATH
+
+    def test_accepts_none_and_valid_secure_path(self) -> None:
+        assert SudoDefaultsMold(secure_path=None).secure_path is None
+        assert SudoDefaultsMold(secure_path="/usr/bin:/bin").secure_path == "/usr/bin:/bin"
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "",
+            "usr/bin",
+            "/usr/bin:",
+            ":/usr/bin",
+            "/usr/bin::/bin",
+            "/usr/bin/../sbin",
+            "/usr/./bin",
+            "/usr/bin/",
+            "/usr/bin with space",
+            '/usr/bin"',
+            "/usr/bin,foo",
+            "/usr/bin\n",
+        ],
+    )
+    def test_rejects_invalid_secure_path(self, path: str) -> None:
+        with pytest.raises(ValidationError):
+            SudoDefaultsMold(secure_path=path)
 
 
 class TestFeaturesMoldUsersValidation:
@@ -166,6 +239,51 @@ class TestFeaturesMoldUsersValidation:
     def test_empty_users_list_is_valid(self) -> None:
         features = FeaturesMold(users=UsersMold())
         assert features.users.users == []
+
+    def test_accepts_known_xray_and_haproxy_acl_users(self) -> None:
+        features = FeaturesMold(
+            users=UsersMold(
+                users=[
+                    UserMold(name="ops", role=UserRole.ADMIN),
+                    UserMold(name="ci", role=UserRole.DEPLOY, sudo_commands=["/usr/bin/systemctl reload xray"]),
+                ]
+            ),
+            xray=XrayCoreMold(install=True, acl_users=["ci"]),
+            haproxy=HaproxyMold(install=True, acl_users=["ci"]),
+        )
+        assert features.xray.acl_users == ["ci"]
+        assert features.haproxy.acl_users == ["ci"]
+
+    @pytest.mark.parametrize(
+        ("field", "kwargs"),
+        [
+            ("xray.acl_users", {"xray": XrayCoreMold(install=True, acl_users=["ghost"])}),
+            ("haproxy.acl_users", {"haproxy": HaproxyMold(install=True, acl_users=["ghost"])}),
+        ],
+    )
+    def test_rejects_unknown_acl_user(self, field: str, kwargs: dict) -> None:
+        with pytest.raises(ValidationError, match=f"{field} contains unknown user: 'ghost'"):
+            FeaturesMold(
+                users=UsersMold(users=[UserMold(name="ops", role=UserRole.ADMIN)]),
+                **kwargs,
+            )
+
+    def test_user_refs_deduplicates(self) -> None:
+        features = FeaturesMold(
+            users=UsersMold(users=[UserMold(name="ops", role=UserRole.ADMIN)]),
+            xray=XrayCoreMold(install=True, acl_users=["ops", "ops"]),
+        )
+        assert features.xray.acl_users == ["ops"]
+
+    def test_iter_user_refs_discovers_nested_annotated_fields(self) -> None:
+        class _ChildMold(BaseMold):
+            editors: UserRefs = []
+
+        class _RootMold(BaseMold):
+            child: _ChildMold
+
+        root = _RootMold(child=_ChildMold(editors=["ops", "ci"]))
+        assert list(root.iter_user_refs()) == [("child.editors", "ops"), ("child.editors", "ci")]
 
 
 class TestUsersMoldRedaction:

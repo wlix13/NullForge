@@ -5,6 +5,7 @@ import re
 from pyinfra.context import host
 from pyinfra.facts.files import FileContents
 from pyinfra.facts.hardware import Memory
+from pyinfra.facts.server import User
 
 
 _LOCALE_GEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9-]+)?(?:@[A-Za-z0-9-]+)?\s+[A-Z][A-Z0-9-]*")
@@ -13,6 +14,19 @@ _LOCALE_GEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9-]+)?(?:@[A-Za
 The commented-out entries this file is mostly made of are indistinguishable from its prose
 header by shape alone, so both tokens are matched rather than just counted.
 """
+
+
+def is_root() -> bool:
+    """Return True when connecting user is root."""
+
+    cache_key = "_nullforge_is_root"
+    if hasattr(host.data, cache_key):
+        return getattr(host.data, cache_key)
+
+    result = host.get_fact(User) == "root"
+
+    setattr(host.data, cache_key, result)
+    return result
 
 
 def get_total_memory(default: int = 1024) -> int:

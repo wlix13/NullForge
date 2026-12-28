@@ -70,7 +70,9 @@ The [Conglomerate](https://github.com/wl-Conglomerate) fleet's automation rune u
 | `smithy.http.curl_args(url)` | Hardened `extra_curl_args` for `files.download`, falling back to [WARP](../features/warp.md#downloads-through-warp) when the direct route is filtered |
 | `smithy.versions.is_pinned_version_installed()` | Skip installs already at the [pinned version](version-pinning.md) |
 | `smithy.service.ensure_service_user()` | Dedicated system user + group for a service |
-| `smithy.admin.ensure_acl_access()` | Grant a user ACL access to a directory tree |
+| `smithy.acl.grant()` | Grant user ACL access to directory tree and files |
+| `smithy.acl.revoke()` | Revoke user ACL entries from directory tree and files |
+| `smithy.acl.sync()` | Sync directory/file ACLs for admins and opt-in users |
 | `smithy.network.has_ipv6()` | IPv6 connectivity fact |
 | `templates.get_template_path()` / `render_template()` | Jinja2 templates (your own paths work too) |
 

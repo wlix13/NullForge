@@ -1,7 +1,7 @@
 """Prepare the system for deployment."""
 
-from nullforge.smithy.admin import is_root
 from nullforge.smithy.packages import get_pm
+from nullforge.smithy.system import is_root
 
 
 def deploy_prepare() -> None:

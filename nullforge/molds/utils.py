@@ -40,8 +40,18 @@ def _to_features_fragment(value: object) -> dict[str, Any]:
                     return {attr: value.model_dump()}
             raise TypeError(f"Unsupported features layer type: {type(value)!r}")
         case Mapping():
-            prepared = {k: (v.model_dump() if isinstance(v, ALLOWED_FEATURES_LAYERS) else v) for k, v in value.items()}
-            return FeaturesMold.model_validate(prepared).model_dump(exclude_unset=True)
+            fragment: dict[str, Any] = {}
+            for k, v in value.items():
+                if k not in FEATURE_MOLD_MAPPING:
+                    raise ValueError(f"Unknown feature key: {k!r}")
+                mold_cls = FEATURE_MOLD_MAPPING[k]
+                if isinstance(v, ALLOWED_FEATURES_LAYERS):
+                    fragment[k] = v.model_dump()
+                elif isinstance(v, Mapping):
+                    fragment[k] = mold_cls.model_validate(v).model_dump(exclude_unset=True)
+                else:
+                    fragment[k] = v
+            return fragment
         case _:
             raise TypeError(f"Unsupported features layer type: {type(value)!r}")
 

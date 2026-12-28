@@ -1,18 +1,20 @@
 """User management deployment module."""
 
+import hashlib
 import io
+import secrets
 import shlex
 
 from pyinfra.context import host
-from pyinfra.facts.files import File, FileContents
+from pyinfra.facts.files import File, FileContents, Sha256File
 from pyinfra.facts.server import Home, Users
 from pyinfra.operations import files, server
 
 from nullforge.models.users import UserRole
 from nullforge.molds import FeaturesMold, UserMold
-from nullforge.molds.user import _sudoers_filename
 from nullforge.smithy.http import fetch_github_keys
 from nullforge.smithy.packages import get_pm
+from nullforge.templates import BLOCK_TRIM_ENV, render_template
 
 
 def deploy_user_management() -> None:
@@ -71,10 +73,8 @@ def _deploy_user(opts: UserMold) -> None:
     if opts.password:
         _set_user_password(opts)
 
-    if role is UserRole.ADMIN and not opts.password:
+    if (role is UserRole.ADMIN and not opts.password) or role is UserRole.DEPLOY:
         _configure_passwordless_sudo(opts)
-    elif role is UserRole.DEPLOY and opts.sudo_commands:
-        _configure_passwordless_sudo(opts, opts.sudo_commands)
     else:
         _remove_sudoers_dropin(opts)
 
@@ -109,7 +109,7 @@ def _set_user_password(opts: UserMold) -> None:
 
 def _remove_sudoers_dropin(opts: UserMold) -> None:
     username = opts.name
-    sudoers_file = f"/etc/sudoers.d/{_sudoers_filename(username)}"
+    sudoers_file = f"/etc/sudoers.d/{opts.sudoers_filename}"
     if host.get_fact(File, sudoers_file, _sudo=True):
         files.file(
             name=f"Remove passwordless sudo drop-in for {username}",
@@ -119,23 +119,49 @@ def _remove_sudoers_dropin(opts: UserMold) -> None:
         )
 
 
-def _configure_passwordless_sudo(opts: UserMold, commands: list[str] | None = None) -> None:
-    """Configure passwordless sudo for user when no password is set."""
+def _render_sudoers(opts: UserMold) -> str:
+    return render_template("sudoers/dropin.j2", BLOCK_TRIM_ENV, user=opts)
 
+
+def _configure_passwordless_sudo(opts: UserMold) -> None:
     username = opts.name
-    sudoers_file = f"/etc/sudoers.d/{_sudoers_filename(username)}"
-    if commands is None:
-        sudoers_line = f"{username} ALL=(ALL) NOPASSWD:ALL"
-    else:
-        sudoers_line = f"{username} ALL=(ALL) NOPASSWD: {', '.join(commands)}"
+    sudoers_name = opts.sudoers_filename
+    sudoers_file = f"/etc/sudoers.d/{sudoers_name}"
+    content = _render_sudoers(opts)
+    expected_sha256 = hashlib.sha256(content.encode()).hexdigest()
+
+    if host.get_fact(Sha256File, path=sudoers_file, _sudo=True) == expected_sha256:
+        files.file(
+            name=f"Ensure sudoers drop-in permissions for {username}",
+            path=sudoers_file,
+            mode="0440",
+            user="root",
+            group="root",
+            _sudo=True,
+        )
+        return
+
+    staged_file = f"/etc/sudoers.d/.nullforge-{sudoers_name}.{secrets.token_hex(8)}.tmp"
+    quoted_staged = shlex.quote(staged_file)
+    quoted_dest = shlex.quote(sudoers_file)
 
     files.put(
-        name=f"Configure passwordless sudo for {username}",
-        src=io.StringIO(f"{sudoers_line}\n"),
-        dest=sudoers_file,
+        name=f"Stage sudoers drop-in for {username}",
+        src=io.StringIO(content),
+        dest=staged_file,
         mode="0440",
         user="root",
         group="root",
+        _sudo=True,
+    )
+
+    server.shell(
+        name=f"Validate and install sudoers drop-in for {username}",
+        commands=[
+            f"/usr/sbin/visudo -cf {quoted_staged} && mv -f {quoted_staged} {quoted_dest}"
+            f" && (command -v restorecon >/dev/null 2>&1 && restorecon {quoted_dest} || true)"
+            f" || {{ rc=$?; rm -f {quoted_staged}; exit $rc; }}",
+        ],
         _sudo=True,
     )
 
