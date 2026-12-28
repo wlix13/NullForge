@@ -2,7 +2,7 @@
 
 from pydantic import Field
 
-from .base_mold import BaseMold
+from .base_mold import BaseMold, UserRefs
 
 
 class HaproxyMold(BaseMold):
@@ -16,6 +16,10 @@ class HaproxyMold(BaseMold):
             "HAProxy version to install from `haproxy.debian.net` (Debian) or `vbernat PPA` (Ubuntu). "
             "Ignored on RHEL-based distros, which only offer version shipped by distro."
         ),
+    )
+    acl_users: UserRefs = Field(
+        default_factory=list,
+        description="Non-admin users granted ACL access to HAProxy directories",
     )
 
     @property
