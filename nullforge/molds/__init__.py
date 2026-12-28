@@ -11,7 +11,7 @@ from .profiles import ProfilesMold
 from .system import SystemMold
 from .telemt import TelemtMold
 from .tor import TorMold
-from .user import UserMold, UsersMold
+from .user import SudoDefaultsMold, UserMold, UsersMold
 from .warp import WarpMold
 from .xray import XrayCoreMold
 from .zerotrust import ZeroTrustTunnelMold
@@ -28,6 +28,7 @@ __all__ = [
     "NetSecMold",
     "ProfilesMold",
     "SshMold",
+    "SudoDefaultsMold",
     "SystemMold",
     "TelemtMold",
     "TorMold",

@@ -12,6 +12,8 @@ from .base_mold import BaseMold
 
 _SUDOERS_UNSAFE_RE = re.compile(r"""[\x00-\x1f\x7f,#\\:;*?\[\]!=()\"']""")
 _PASSWORD_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+DEFAULT_SECURE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+_SECURE_PATH_SEGMENT_RE = re.compile(r"/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
 
 
 def _sudoers_filename(username: str) -> str:
@@ -47,6 +49,41 @@ def _validate_github_username(value: str | None) -> str | None:
     return value
 
 
+class SudoDefaultsMold(BaseMold):
+    """Per-user sudoers Defaults hardening for deploy role."""
+
+    env_reset: bool = Field(
+        default=True,
+        description="Reset caller environment before running sudo commands",
+    )
+    setenv: bool = Field(
+        default=False,
+        description="Allow caller to preserve environment variables",
+    )
+    noexec: bool = Field(
+        default=False,
+        description="Block child process execution via sudo_noexec",
+    )
+    secure_path: str | None = Field(
+        default=DEFAULT_SECURE_PATH,
+        description="Colon-separated PATH enforced for sudo commands",
+    )
+
+    @field_validator("secure_path")
+    @classmethod
+    def _validate_secure_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not value:
+            raise ValueError("secure_path cannot be empty")
+        for segment in value.split(":"):
+            if not _SECURE_PATH_SEGMENT_RE.fullmatch(segment) or any(
+                part in (".", "..") for part in segment.split("/")
+            ):
+                raise ValueError(f"Invalid secure_path entry: {segment!r}")
+        return value
+
+
 class UserMold(BaseMold):
     """Per-user entry with role-scoped permissions."""
 
@@ -65,6 +102,12 @@ class UserMold(BaseMold):
     sudo_commands: list[str] | None = Field(
         default=None,
         description="Allowed sudo commands for deploy role (absolute paths, no metachars)",
+    )
+    sudo_defaults: SudoDefaultsMold | None = Field(
+        default_factory=lambda data: (
+            SudoDefaultsMold() if data.get("role") in (UserRole.DEPLOY, UserRole.DEPLOY.value) else None
+        ),
+        description="Per-user sudoers Defaults hardening for deploy role",
     )
     shell: Shell = Field(
         default=Shell.ZSH,
@@ -110,22 +153,33 @@ class UserMold(BaseMold):
         if self.role is UserRole.DEPLOY:
             if not self.sudo_commands:
                 raise ValueError("sudo_commands must be a non-empty list when role is 'deploy'")
+            if self.sudo_defaults is None:
+                raise ValueError("sudo_defaults cannot be None when role is 'deploy'")
             for cmd in self.sudo_commands:
+                binary = cmd.split()[0] if cmd.split() else ""
                 if (
                     cmd.strip() == "ALL"
                     or not re.match(r"^/[^\s/]", cmd)
                     or cmd.rstrip().endswith("/")
-                    or cmd.split()[0].endswith("/")
+                    or binary.endswith("/")
+                    or any(part in (".", "..") for part in binary.split("/"))
                     or _SUDOERS_UNSAFE_RE.search(cmd)
                 ):
                     raise ValueError(f"Invalid sudoers command: {cmd!r}")
-        elif self.sudo_commands is not None:
-            raise ValueError("sudo_commands is only allowed when role is 'deploy'")
+        else:
+            if self.sudo_commands is not None:
+                raise ValueError("sudo_commands is only allowed when role is 'deploy'")
+            if self.sudo_defaults is not None:
+                raise ValueError("sudo_defaults is only allowed when role is 'deploy'")
         return self
 
     @property
     def shell_path(self) -> str:
         return self.shell.value
+
+    @property
+    def sudoers_filename(self) -> str:
+        return _sudoers_filename(self.name)
 
 
 class UsersMold(BaseMold):
