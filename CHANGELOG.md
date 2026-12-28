@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.5.0](https://github.com/wlix13/NullForge/compare/v0.4.3...v0.5.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* **smithy:** split ACL helpers into smithy.acl and move is_root to smithy.system
+
+### Features
+
+* **acl:** role-gate xray and haproxy ACLs with opt-in and revocation ([14657d9](https://github.com/wlix13/NullForge/commit/14657d9470da813c78f06679081bd327adbaabde))
+* **users:** validate sudoers with visudo and harden deploy defaults ([6eec2ec](https://github.com/wlix13/NullForge/commit/6eec2ec4cd4461f33de2a27fd56954e9ced5cf44))
+
+
+### Documentation
+
+* **features:** document sudoers hardening and role-gated ACLs ([47eae0a](https://github.com/wlix13/NullForge/commit/47eae0a19c9395dbe523ee1a277e1b06721d8aa7))
+
+
+### Code Refactoring
+
+* **smithy:** split ACL helpers into smithy.acl and move is_root to smithy.system ([7b0b94b](https://github.com/wlix13/NullForge/commit/7b0b94bda07990f028d91f43005df367ab8f87d8))
+
 ## [0.4.3](https://github.com/wlix13/NullForge/compare/v0.4.2...v0.4.3) (2026-12-18)
 
 
