@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+{% from "scripts/_warp_fetch.sh.j2" import warp_fetch %}
+# Update Xray geodata files.
+set -euo pipefail
+
+BASE_DIR="${1:-{{ BASE_DIR }}}"
+WARP_IFACE="${2:-}"
+
+GEO_REPO="{{ GEO_REPO }}"
+BASE_URL="https://github.com/${GEO_REPO}/releases/latest/download"
+FILES=({% for file in GEO_FILES %}{{ file }}{% if not loop.last %} {% endif %}{% endfor %})
+
+mkdir -p "$BASE_DIR"
+TMP_DIR="$(mktemp -d "${BASE_DIR%/}.tmp.XXXXXX")"
+
+cleanup() {
+  rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
+
+{{ warp_fetch(CURL_OPTS) }}
+
+updated=0
+failed=0
+
+for file in "${FILES[@]}"; do
+  sum_file="${TMP_DIR}/${file}.sha256sum"
+  dat_file="${TMP_DIR}/${file}"
+  target="${BASE_DIR}/${file}"
+
+  if ! nf_fetch "${BASE_URL}/${file}.sha256sum" "$sum_file" "$WARP_IFACE"; then
+    echo "failed to download checksum for ${file}" >&2
+    failed=1
+    continue
+  fi
+
+  expected="$(tr -d '\r' < "$sum_file" | awk 'NR==1 {print tolower($1)}')"
+  if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "invalid checksum format for ${file}" >&2
+    failed=1
+    continue
+  fi
+
+  if [ -f "$target" ] && [ ! -L "$target" ]; then
+    current="$(sha256sum "$target" 2>/dev/null | awk '{print tolower($1)}' || true)"
+    if [ "$current" = "$expected" ]; then
+      echo "${file} already up to date (${expected})"
+      continue
+    fi
+  fi
+
+  if ! nf_fetch "${BASE_URL}/${file}" "$dat_file" "$WARP_IFACE"; then
+    echo "failed to download ${file}" >&2
+    failed=1
+    continue
+  fi
+
+  if ! actual="$(sha256sum "$dat_file" | awk '{print tolower($1)}')"; then
+    echo "failed to hash downloaded ${file}" >&2
+    failed=1
+    continue
+  fi
+  if [ "$actual" != "$expected" ]; then
+    echo "checksum mismatch for ${file}: expected ${expected}, got ${actual}" >&2
+    failed=1
+    continue
+  fi
+
+  chmod 0644 "$dat_file"
+  mv -f "$dat_file" "$target"
+  updated=1
+  echo "updated ${file} (${expected})"
+done
+
+if [ "$updated" -eq 1 ]; then
+  systemctl try-restart xray
+  echo "triggered try-restart for xray after geodata update"
+fi
+
+exit "$failed"

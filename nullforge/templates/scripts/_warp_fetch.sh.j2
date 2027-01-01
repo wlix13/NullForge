@@ -1,0 +1,63 @@
+{% macro warp_fetch(curl_opts) -%}
+_NF_CURL_OPTS=(
+{% for opt in curl_opts %}
+  {{ opt }}
+{% endfor %}
+)
+_NF_USE_WARP=0
+
+_nf_curl_direct() {
+  local url="$1"
+  local out="$2"
+
+  if curl "${_NF_CURL_OPTS[@]}" "$url" -o "$out"; then
+    return 0
+  fi
+  rm -f "$out"
+  return 1
+}
+
+_nf_curl_warp() {
+  local url="$1"
+  local out="$2"
+  local warp_iface="$3"
+
+  if [ -n "$warp_iface" ] && [ -d "/sys/class/net/${warp_iface}" ]; then
+    if curl "${_NF_CURL_OPTS[@]}" --interface "$warp_iface" "$url" -o "$out"; then
+      return 0
+    fi
+    rm -f "$out"
+  fi
+  return 1
+}
+
+nf_fetch() {
+  local url="$1"
+  local out="$2"
+  local warp_iface="${3:-}"
+
+  if [ "$_NF_USE_WARP" -eq 0 ]; then
+    if _nf_curl_direct "$url" "$out"; then
+      return 0
+    fi
+    if [ -n "$warp_iface" ] && [ -d "/sys/class/net/${warp_iface}" ]; then
+      printf 'direct download failed for %s, falling back to WARP interface %s\n' "$url" "$warp_iface" >&2
+      if _nf_curl_warp "$url" "$out" "$warp_iface"; then
+        _NF_USE_WARP=1
+        return 0
+      fi
+    fi
+    return 1
+  fi
+
+  if _nf_curl_warp "$url" "$out" "$warp_iface"; then
+    return 0
+  fi
+  printf 'WARP download failed for %s, retrying direct\n' "$url" >&2
+  if _nf_curl_direct "$url" "$out"; then
+    _NF_USE_WARP=0
+    return 0
+  fi
+  return 1
+}
+{%- endmacro %}

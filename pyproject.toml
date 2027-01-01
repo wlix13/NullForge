@@ -18,6 +18,7 @@ classifiers = [
 dynamic = [ "version" ]
 dependencies = [
   "click",
+  "jinja2",
   "pydantic",
   "pyinfra>=3.10,<4",
   "rich",
