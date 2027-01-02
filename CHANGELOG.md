@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.1](https://github.com/wlix13/NullForge/compare/v0.5.0...v0.5.1) (2027-01-02)
+
+
+### Features
+
+* **xray:** add configurable weekly geodata update timer ([9f243e5](https://github.com/wlix13/NullForge/commit/9f243e5138bce2fb8f6d93204a344ff035aefdf7))
+
+
+### Documentation
+
+* **xray:** document geodata_update timer option ([65a6ddb](https://github.com/wlix13/NullForge/commit/65a6ddb5c863de7a19be175b164028ef54699f6b))
+
 ## [0.5.0](https://github.com/wlix13/NullForge/compare/v0.4.3...v0.5.0) (2026-12-28)
 
 
