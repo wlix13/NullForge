@@ -1,0 +1,12 @@
+[Unit]
+Description={{ DESCRIPTION }}
+
+[Timer]
+OnCalendar={{ ON_CALENDAR }}
+{% if RANDOMIZED_DELAY_SEC %}
+RandomizedDelaySec={{ RANDOMIZED_DELAY_SEC }}
+{% endif %}
+Persistent={{ "true" if PERSISTENT else "false" }}
+
+[Install]
+WantedBy=timers.target

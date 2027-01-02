@@ -4,8 +4,10 @@ from unittest.mock import MagicMock, call, patch
 import pytest
 
 from nullforge.models.users import UserRole
-from nullforge.molds import FeaturesMold, UserMold, UsersMold, XrayCoreMold
+from nullforge.molds import FeaturesMold, UserMold, UsersMold, WarpMold, XrayCoreMold
 from nullforge.runes import xray
+from nullforge.smithy.http import runtime_curl_opts
+from nullforge.smithy.timer import TimerAsset, TimerSpec
 
 
 SHA = "c" * 64
@@ -112,6 +114,7 @@ class TestDeployXrayAclGating:
             patch.object(xray, "_install_xray"),
             patch.object(xray, "_download_geo_data"),
             patch.object(xray.acl, "sync", ns.sync),
+            patch.object(xray, "_configure_geodata_timer") as configure_timer,
         ):
             xray.deploy_xray()
 
@@ -119,3 +122,54 @@ class TestDeployXrayAclGating:
             call(features.users, xray.BASE_DIR, extra_users=["ci-opted"]),
             call(features.users, xray.CONFIG_DIR, [f"{xray.CONFIG_DIR}/config.json"], extra_users=["ci-opted"]),
         ]
+        configure_timer.assert_called_once_with(features.xray, features.warp)
+
+
+class TestGeodataTimer:
+    def test_disabled_removes_timer_and_script(self) -> None:
+        warp_opts = WarpMold()
+        with (
+            patch.object(TimerSpec, "deploy", autospec=True) as deploy,
+            patch.object(TimerSpec, "remove", autospec=True) as remove,
+        ):
+            xray._configure_geodata_timer(XrayCoreMold(install=True, geodata_update=False), warp_opts)
+
+        deploy.assert_not_called()
+        remove.assert_called_once()
+        spec = remove.call_args.args[0]
+        assert spec.name == xray.GEODATA_TIMER
+        assert spec.assets[0].dest == xray.GEODATA_UPDATE_SCRIPT
+
+    @pytest.mark.parametrize(
+        "warp_opts,expected_enabled",
+        [
+            (WarpMold(install=False), False),
+            (WarpMold(install=True), True),
+        ],
+        ids=["warp-off", "warp-on"],
+    )
+    def test_enabled_deploys_script_and_timer(self, warp_opts: WarpMold, expected_enabled: bool) -> None:
+        with (
+            patch.object(TimerSpec, "deploy", autospec=True) as deploy,
+            patch.object(TimerSpec, "remove", autospec=True) as remove,
+        ):
+            xray._configure_geodata_timer(XrayCoreMold(install=True, geodata_update=True), warp_opts)
+
+        remove.assert_not_called()
+        deploy.assert_called_once()
+        spec = deploy.call_args.args[0]
+        assert spec.service_context["WARP_ENABLED"] is expected_enabled
+        assert spec.service_context["WARP_SERVICE"] == warp_opts.engine.systemd_service_name
+        assert spec.service_context["WARP_IFACE"] == warp_opts.iface
+        assert spec.assets == (
+            TimerAsset(
+                template="scripts/xray-geodata-update.sh.j2",
+                dest=xray.GEODATA_UPDATE_SCRIPT,
+                context={
+                    "BASE_DIR": xray.BASE_DIR,
+                    "GEO_REPO": xray.GEO_REPO,
+                    "GEO_FILES": tuple(xray.GEO_DATS),
+                    "CURL_OPTS": runtime_curl_opts(),
+                },
+            ),
+        )

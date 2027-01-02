@@ -159,6 +159,16 @@ def curl_args_str(url: str) -> str:
     )
 
 
+def runtime_curl_opts() -> tuple[str, ...]:
+    """Canonical curl CLI tokens for on-host scripts."""
+
+    opts = ["-sSL", *CURL_FLAGS]
+    for key, value in CURL_ARGS.items():
+        opts.extend((key, value))
+    opts.extend(("--proto-redir", "=https"))
+    return tuple(shlex.quote(tok) for tok in opts)
+
+
 def fetch_text(url: str, *, timeout: int = 10, headers: dict[str, str] | None = None) -> str:
     """Fetch text from HTTPS URL on control node."""
 

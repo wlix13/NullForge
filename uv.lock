@@ -633,6 +633,7 @@ name = "nullforge"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
+    { name = "jinja2" },
     { name = "pydantic" },
     { name = "pyinfra" },
     { name = "rich" },
@@ -663,6 +664,7 @@ tests = [
 [package.metadata]
 requires-dist = [
     { name = "click" },
+    { name = "jinja2" },
     { name = "pydantic" },
     { name = "pyinfra", specifier = ">=3.10,<4" },
     { name = "rich" },

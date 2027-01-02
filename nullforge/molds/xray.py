@@ -14,6 +14,10 @@ class XrayCoreMold(BaseMold):
         default_factory=list,
         description="Non-admin users granted ACL access to Xray directories",
     )
+    geodata_update: bool = Field(
+        default=False,
+        description="Enable weekly systemd timer to update geoip.dat and geosite.dat",
+    )
 
     @property
     def is_active(self) -> bool:

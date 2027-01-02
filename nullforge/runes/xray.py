@@ -4,10 +4,11 @@ from pyinfra.context import host
 from pyinfra.facts.files import File
 from pyinfra.operations import files, server, systemd
 
-from nullforge.molds import FeaturesMold, XrayCoreMold
+from nullforge.molds import FeaturesMold, WarpMold, XrayCoreMold
 from nullforge.smithy import acl
 from nullforge.smithy.github import asset_sha256, fetch_release
-from nullforge.smithy.http import curl_args_str
+from nullforge.smithy.http import curl_args_str, runtime_curl_opts
+from nullforge.smithy.timer import TimerAsset, TimerSchedule, TimerSpec
 from nullforge.smithy.versions import STATIC_URLS, Versions
 
 
@@ -23,6 +24,8 @@ GEO_DATS = {
 
 BASE_DIR = "/usr/local/share/xray"
 CONFIG_DIR = "/usr/local/etc/xray"
+GEODATA_TIMER = "xray-geodata-update"
+GEODATA_UPDATE_SCRIPT = "/usr/local/sbin/xray-geodata-update.sh"
 
 
 def deploy_xray() -> None:
@@ -44,6 +47,8 @@ def deploy_xray() -> None:
 
     acl.sync(features.users, BASE_DIR, extra_users=xray_opts.acl_users)
     acl.sync(features.users, CONFIG_DIR, [f"{CONFIG_DIR}/config.json"], extra_users=xray_opts.acl_users)
+
+    _configure_geodata_timer(xray_opts, features.warp)
 
 
 def _install_xray(opts: XrayCoreMold) -> None:
@@ -88,6 +93,34 @@ def _download_geo_data() -> None:
             _retry_delay=10,
             _ignore_errors=True,
         )
+
+
+def _configure_geodata_timer(opts: XrayCoreMold, warp_opts: WarpMold) -> None:
+    update_script = TimerAsset(
+        template="scripts/xray-geodata-update.sh.j2",
+        dest=GEODATA_UPDATE_SCRIPT,
+        context={
+            "BASE_DIR": BASE_DIR,
+            "GEO_REPO": GEO_REPO,
+            "GEO_FILES": tuple(GEO_DATS),
+            "CURL_OPTS": runtime_curl_opts(),
+        },
+    )
+    xray_timer = TimerSpec(
+        name=GEODATA_TIMER,
+        description="Weekly Xray geodata update",
+        schedule=TimerSchedule(on_calendar="weekly", randomized_delay_sec="6h"),
+        service_template="systemd/xray-geodata-update.service.j2",
+        service_context={
+            "UPDATE_SCRIPT": GEODATA_UPDATE_SCRIPT,
+            "BASE_DIR": BASE_DIR,
+            "WARP_ENABLED": warp_opts.is_active,
+            "WARP_SERVICE": warp_opts.engine.systemd_service_name,
+            "WARP_IFACE": warp_opts.iface,
+        },
+        assets=(update_script,),
+    )
+    xray_timer.sync(enabled=opts.geodata_update)
 
 
 deploy_xray()

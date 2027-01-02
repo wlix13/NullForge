@@ -1,0 +1,10 @@
+[Unit]
+Description=Update Xray GeoIP and GeoSite data files
+Wants=network-online.target
+After=network-online.target{{ " " + WARP_SERVICE + ".service" if WARP_ENABLED else "" }}
+
+[Service]
+Type=oneshot
+ExecStart={{ UPDATE_SCRIPT }} {{ BASE_DIR }}{{ " " + WARP_IFACE if WARP_ENABLED else "" }}
+StandardOutput=journal
+StandardError=journal
